@@ -1,0 +1,8 @@
+[package]
+name = "omarchy-theme"
+version = "0.1.0"
+edition = "2021"
+description = "Reads the active Omarchy theme: the flat TOML subset, palette file discovery and a change watcher. No UI dependencies."
+license = "MIT"
+
+[dependencies]

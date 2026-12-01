@@ -598,6 +598,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "eframe",
+ "omarchy-theme",
  "serde",
  "serde_json",
  "uuid",
@@ -2285,6 +2286,10 @@ dependencies = [
  "objc2-core-location",
  "objc2-foundation 0.2.2",
 ]
+
+[[package]]
+name = "omarchy-theme"
+version = "0.1.0"
 
 [[package]]
 name = "once_cell"
