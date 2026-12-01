@@ -1,3 +1,6 @@
+[workspace]
+members = ["crates/omarchy-theme"]
+
 [package]
 name = "clintegrator"
 version = "0.1.0"
@@ -13,6 +16,7 @@ keywords = ["terminal", "file-manager", "launcher", "gui", "egui"]
 categories = ["command-line-utilities", "gui"]
 
 [dependencies]
+omarchy-theme = { path = "crates/omarchy-theme" }
 dirs = "7.0.0"
 eframe = { git = "https://github.com/storytold/egui", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 serde = { version = "1.0.229", features = ["derive"] }

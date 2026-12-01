@@ -12,6 +12,7 @@
 use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals,
 };
+use omarchy_theme::{base_size, parse_hex as parse_theme_hex, parse_pairs, Changed, ThemeFiles, Watcher};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -195,50 +196,36 @@ pub struct AppTheme {
     pub colors: ThemeColors,
     pub base_size: Option<f32>,
     pub font: Option<FontSpec>,
-    colors_path: Option<PathBuf>,
-    shell_path: Option<PathBuf>,
-    colors_mtime: Option<SystemTime>,
-    shell_mtime: Option<SystemTime>,
+    watcher: Option<Watcher>,
     font_signature: Option<SystemTime>,
 }
 
 impl AppTheme {
     /// Loads the current Omarchy theme, or egui's defaults when unavailable.
     pub fn load() -> Self {
-        let colors_path = find_colors_path();
+        let watcher = find_theme_files().map(Watcher::new);
 
-        let (palette, colors_mtime) = match &colors_path {
-            Some(path) => match fs::read_to_string(path) {
-                Ok(text) => (Palette::from_map(&parse_pairs(&text)), mtime(path)),
-                Err(_) => (Palette::defaults(true), None),
-            },
-            None => (Palette::defaults(true), None),
-        };
-
-        let shell_path = colors_path
+        let palette = watcher
             .as_ref()
-            .map(|path| path.with_file_name("shell.toml"))
-            .filter(|path| path.is_file());
+            .and_then(Watcher::read_colors)
+            .map(|text| Palette::from_map(&parse_pairs(&text)))
+            .unwrap_or_else(|| Palette::defaults(true));
 
-        let base_size = shell_path
+        let base_size = watcher
             .as_ref()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| parse_base_size(&text));
+            .and_then(Watcher::read_shell)
+            .and_then(|text| base_size(&text));
 
         let font = resolve_font();
         let font_signature = current_font_signature(&font);
         let colors = palette.colors();
-        let shell_mtime = shell_path.as_ref().and_then(|path| mtime(path));
 
         Self {
             palette,
             colors,
             base_size,
             font,
-            colors_path,
-            shell_path,
-            colors_mtime,
-            shell_mtime,
+            watcher,
             font_signature,
         }
     }
@@ -266,27 +253,16 @@ impl AppTheme {
     pub fn update(&mut self) -> bool {
         let mut changed = false;
 
-        if let Some(path) = &self.colors_path {
-            let modified = mtime(path);
-            // `None` during the atomic theme swap: keep the previous palette.
-            if modified.is_some() && modified != self.colors_mtime {
-                if let Ok(text) = fs::read_to_string(path) {
-                    self.palette = Palette::from_map(&parse_pairs(&text));
-                    self.colors = self.palette.colors();
-                    self.colors_mtime = modified;
-                    changed = true;
-                }
+        if let Some(watcher) = &mut self.watcher {
+            let Changed { colors, shell } = watcher.poll();
+            if let Some(text) = colors {
+                self.palette = Palette::from_map(&parse_pairs(&text));
+                self.colors = self.palette.colors();
+                changed = true;
             }
-        }
-
-        if let Some(path) = &self.shell_path {
-            let modified = mtime(path);
-            if modified != self.shell_mtime {
-                if let Ok(text) = fs::read_to_string(path) {
-                    self.base_size = parse_base_size(&text);
-                    self.shell_mtime = modified;
-                    changed = true;
-                }
+            if let Some(text) = shell {
+                self.base_size = base_size(&text);
+                changed = true;
             }
         }
 
@@ -301,101 +277,29 @@ impl AppTheme {
     }
 }
 
-/// Resolves the colors.toml path: explicit override, XDG state, then legacy config.
-pub fn find_colors_path() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("CLINTEGRATOR_THEME_DIR") {
-        if !dir.trim().is_empty() {
-            let path = PathBuf::from(dir).join("colors.toml");
-            if path.is_file() {
-                return Some(path);
-            }
-        }
+/// App-specific override: `CLINTEGRATOR_THEME_DIR/colors.toml`.
+fn explicit_colors() -> Option<PathBuf> {
+    let dir = std::env::var("CLINTEGRATOR_THEME_DIR").ok()?;
+    if dir.trim().is_empty() {
+        return None;
     }
-
-    if let Some(state) = dirs::state_dir() {
-        let path = state.join("omarchy/current/theme/colors.toml");
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-
-    dirs::config_dir()
-        .map(|config| config.join("omarchy/current/theme/colors.toml"))
-        .filter(|path| path.is_file())
+    Some(PathBuf::from(dir).join("colors.toml"))
 }
 
-/// Parses the flat `key = value` subset of TOML Omarchy uses, including
-/// `[section]` prefixes (`font.base-size`).
-fn parse_pairs(text: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let mut section = String::new();
-
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-
-        let value = value.trim().trim_matches('"').trim_matches('\'');
-        let full_key = if section.is_empty() {
-            key.to_string()
-        } else {
-            format!("{}.{}", section, key)
-        };
-        map.insert(full_key, value.to_string());
-    }
-
-    map
+/// The files this app watches: same discovery order as the reader (override, XDG state, config).
+fn find_theme_files() -> Option<ThemeFiles> {
+    omarchy_theme::discover(explicit_colors().as_deref())
 }
 
-fn parse_base_size(text: &str) -> Option<f32> {
-    parse_pairs(text)
-        .get("font.base-size")
-        .and_then(|value| value.parse::<f32>().ok())
-        .filter(|size| *size > 0.0)
-}
-
-/// Parses `#rgb`, `#rrggbb`, and `#rrggbbaa`.
+/// The theme's colour as egui's type; the crate stays UI-free.
 fn parse_hex(value: &str) -> Option<Color32> {
-    let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
-    let digits: Vec<u8> = hex
-        .chars()
-        .map(|c| c.to_digit(16).map(|d| d as u8))
-        .collect::<Option<_>>()?;
-
-    match digits.len() {
-        3 => Some(Color32::from_rgb(
-            digits[0] * 17,
-            digits[1] * 17,
-            digits[2] * 17,
-        )),
-        6 => Some(Color32::from_rgb(
-            digits[0] * 16 + digits[1],
-            digits[2] * 16 + digits[3],
-            digits[4] * 16 + digits[5],
-        )),
-        8 => Some(Color32::from_rgba_unmultiplied(
-            digits[0] * 16 + digits[1],
-            digits[2] * 16 + digits[3],
-            digits[4] * 16 + digits[5],
-            digits[6] * 16 + digits[7],
-        )),
-        _ => None,
-    }
+    parse_theme_hex(value).map(|c| {
+        if c.3 == 255 {
+            Color32::from_rgb(c.0, c.1, c.2)
+        } else {
+            Color32::from_rgba_unmultiplied(c.0, c.1, c.2, c.3)
+        }
+    })
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -636,13 +540,6 @@ brown = "#704e3f"
         assert_eq!(colors.error, palette.red);
         assert_ne!(colors.chip_bg, palette.background);
         assert_ne!(colors.chip_bg, palette.accent);
-    }
-
-    #[test]
-    fn test_base_size() {
-        assert_eq!(parse_base_size("[font]\nbase-size = 12"), Some(12.0));
-        assert_eq!(parse_base_size("[font]\nbase-size = 0"), None);
-        assert_eq!(parse_base_size("mode = \"dark\""), None);
     }
 
     #[test]
