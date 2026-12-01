@@ -14,7 +14,7 @@ categories = ["command-line-utilities", "gui"]
 
 [dependencies]
 dirs = "7.0.0"
-eframe = "0.37.0"
+eframe = { git = "https://github.com/storytold/egui", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 uuid = { version = "1.29.0", features = ["serde", "v4"] }
@@ -22,3 +22,8 @@ uuid = { version = "1.29.0", features = ["serde", "v4"] }
 [profile.release]
 lto = "thin"
 strip = true
+
+# The storytold/egui fork's egui-winit tracks a winit with IME changes that
+# crates.io winit lacks; craft-libs carries the same patch.
+[patch.crates-io]
+winit = { git = "https://github.com/storytold/winit", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
